@@ -4,6 +4,11 @@
 形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に準拠し、
 バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.30.5] - 2026-12-02
+
+### Fixed
+- Windows の設定で既定の音声出力先を再生中に切り替えても、旧デバイスへの再生が続いて音が消える問題を修正しました
+
 ## [1.30.4] - 2026-11-25
 
 ### Added

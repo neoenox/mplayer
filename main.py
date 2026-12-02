@@ -186,7 +186,7 @@ def collect_video_files(path: str, recursive: bool = True,
     return out
 
 APP_NAME = "シンプル動画プレイヤー"
-__version__ = "1.30.4"
+__version__ = "1.30.5"
 
 # ダーク基調の共通スタイル。字幕ラベルは個別にスタイルを上書きする。
 APP_STYLESHEET = """
@@ -814,6 +814,8 @@ class PlayerWindow(QMainWindow):
         # 音声出力先。既定 ('') は OS の既定デバイスに追従し、
         # 「再生」→「音声出力先」から特定のデバイスに固定できる。
         self._audio_device_key = ""
+        self._default_audio_device_key = audio_device_key(
+            QMediaDevices.defaultAudioOutput())
         self._audio_devices: dict[str, QAudioDevice] = {}
         self._audio_device_menu: QMenu | None = None
         self._audio_device_group = QActionGroup(self)
@@ -2929,12 +2931,47 @@ class PlayerWindow(QMainWindow):
             self._audio_device_group.addAction(act)
             menu.addAction(act)
 
+    def _apply_audio_device(self, device: QAudioDevice) -> None:
+        """出力先を適用し、再生中でも新しい出力へ音声を切り替える。
+
+        setDevice() だけだと OS 側の既定デバイス変更時に再生中の
+        音声ストリームが古いデバイスへ送り続けることがあるため、
+        QAudioOutput を一旦外して付け直し、レンダラーを作り直す。
+        """
+        was_playing = (
+            self.player.playbackState()
+            == QMediaPlayer.PlaybackState.PlayingState)
+        try:
+            self.player.setAudioOutput(None)
+            self.audio.setDevice(device)
+            self.player.setAudioOutput(self.audio)
+        except Exception:
+            # 付け替えに失敗しても、元の audio output は必ず戻す。
+            try:
+                self.player.setAudioOutput(self.audio)
+            except Exception:
+                pass
+        if (was_playing and self.player.playbackState()
+                != QMediaPlayer.PlaybackState.PlayingState):
+            try:
+                self.player.play()
+            except Exception:
+                pass
+
     def _on_audio_outputs_changed(self) -> None:
-        # 選択中のデバイスが抜けたら既定へ戻す (消えた出力先へ送り続けない)。
+        # Windows で既定の出力先を変えると audioOutputsChanged が出る。
+        # Qt には既定デバイス専用のシグナルが無いので ID を覚えて比較する。
+        default_key = audio_device_key(QMediaDevices.defaultAudioOutput())
+        default_changed = default_key != self._default_audio_device_key
+        self._default_audio_device_key = default_key
         if self._audio_device_key:
+            # 選択中のデバイスが抜けたら既定へ戻す (消えた出力先へ送り続けない)。
             if self._audio_device_key not in self._enumerate_audio_devices():
                 self._audio_device_key = ""
-                self.audio.setDevice(QAudioDevice())
+                self._apply_audio_device(QAudioDevice())
+        elif default_changed:
+            # 「システム既定」を使っている間は OS の切り替えに追従する。
+            self._apply_audio_device(QAudioDevice())
         self._refresh_audio_device_menu()
 
     def set_audio_device(self, key: str) -> None:
@@ -2945,10 +2982,7 @@ class PlayerWindow(QMainWindow):
             key = ""
         self._audio_device_key = key
         device = self._audio_devices.get(key)
-        try:
-            self.audio.setDevice(device if device is not None else QAudioDevice())
-        except Exception:
-            pass
+        self._apply_audio_device(device if device is not None else QAudioDevice())
         self._refresh_audio_device_menu()
 
     @Slot(int)
