@@ -21,9 +21,11 @@ if os.path.isfile(SESSION):
     os.remove(SESSION)
 os.environ["MPLAYER_SESSION_FILE"] = SESSION
 
-from helpers import check, finish, make_app, patch_message_boxes, silence  # noqa: E402
+from helpers import (check, finish, make_app, patch_message_boxes,  # noqa: E402
+                     pump, silence, wait_until)
 
-from PySide6.QtMultimedia import QAudioDevice, QMediaDevices  # noqa: E402
+from PySide6.QtMultimedia import (QAudioDevice, QMediaDevices,  # noqa: E402
+                                  QMediaPlayer)
 from PySide6.QtGui import QAction
 
 from main import HELP_NOTES, PlayerWindow, audio_device_key  # noqa: E402
@@ -124,6 +126,52 @@ def main():
     w3._on_audio_outputs_changed()  # デバイス抜挿イベントでも落ちない
     check("menu still usable", len(w3._audio_device_menu.actions()) == len(devices) + 1)
     w3.close()
+
+    # 再生中に Windows 側で既定の出力先を切り替えた場合も追従する。
+    w4 = PlayerWindow()
+    w4.show()
+    silence(w4)
+    check("media loaded for default switch",
+          w4.load(os.path.join(BASE, "test_60s.mp4")))
+    check("playing before default switch",
+          wait_until(lambda: w4.player.position() > 300, 7000))
+    before_pos = w4.player.position()
+    original_key = audio_device_key(QMediaDevices.defaultAudioOutput())
+    new_default = next((d for d in devices if not d.isDefault()), devices[0])
+    new_key = audio_device_key(new_default)
+    with mock.patch.object(QMediaDevices, "defaultAudioOutput",
+                           staticmethod(lambda: new_default)):
+        with mock.patch.object(w4, "_apply_audio_device",
+                               wraps=w4._apply_audio_device) as apply:
+            w4._media_devices.audioOutputsChanged.emit()
+            pump(100)
+        check("default change reapplies audio device", apply.call_count == 1,
+              f"calls={apply.call_count}")
+        check("applied device is system default",
+              audio_device_key(apply.call_args[0][0]) == "")
+        check("audio output stays attached", w4.player.audioOutput() is w4.audio)
+        check("playback continues after default change",
+              w4.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+              and w4.player.position() >= before_pos,
+              f"state={w4.player.playbackState()} pos={w4.player.position()}")
+    # Qt 側の既定デバイスは Python から差し替えられないため、明示デバイスで
+    # 付け直したときに音声出力が切り替わり再生が続くことを確認する。
+    w4._apply_audio_device(new_default)
+    pump(100)
+    check("new device applied while playing",
+          audio_device_key(w4.audio.device()) == new_key,
+          f"got={audio_device_key(w4.audio.device())}")
+    check("audio output still attached", w4.player.audioOutput() is w4.audio)
+    check("playback continues after switch",
+          w4.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState,
+          f"state={w4.player.playbackState()}")
+    check("still on system default", w4._audio_device_key == "")
+    w4._media_devices.audioOutputsChanged.emit()
+    pump(100)
+    check("restores real default after event",
+          audio_device_key(w4.audio.device()) == original_key,
+          f"got={audio_device_key(w4.audio.device())}")
+    w4.close()
 
     return finish("P38audio_device")
 
