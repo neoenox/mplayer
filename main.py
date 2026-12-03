@@ -186,7 +186,7 @@ def collect_video_files(path: str, recursive: bool = True,
     return out
 
 APP_NAME = "シンプル動画プレイヤー"
-__version__ = "1.31.0"
+__version__ = "1.31.1"
 
 # ダーク基調の共通スタイル。字幕ラベルは個別にスタイルを上書きする。
 APP_STYLESHEET = """
@@ -1079,11 +1079,11 @@ class PlayerWindow(QMainWindow):
         # 全画面時のフェード用に、映像領域・中央ウィジェットのマウス移動も拾う。
         self.video.setMouseTracking(True)
         central.setMouseTracking(True)
-        # 映像クリックはダブルクリックと切り分けるため少し遅らせて実行する。
-        self._click_timer = QTimer(self)
-        self._click_timer.setSingleShot(True)
-        self._click_timer.setInterval(QApplication.doubleClickInterval())
-        self._click_timer.timeout.connect(self.toggle_play)
+        # 映像クリックの再生切替は離した時点で即実行する。ダブルクリックの
+        # 2回目のボタン解放は無視し、最初の切替はダブルクリック時に取り消す。
+        self._last_video_release = 0.0
+        self._click_toggled_state = None
+        self._ignore_video_release = False
         self.video.installEventFilter(self)
         central.installEventFilter(self)
 
@@ -3115,19 +3115,39 @@ class PlayerWindow(QMainWindow):
         # 映像領域のリサイズに合わせて空状態の案内を再配置する。
         if obj is self.video and event.type() == QEvent.Type.Resize:
             self._layout_empty_hint()
-        # 映像の左クリックで再生/一時停止。ダブルクリックは左右で ±10秒シーク。
-        if obj is self.video and event.type() == QEvent.Type.MouseButtonPress \
+        # 映像の左クリックで再生/一時停止 (離した時点で即反映)。
+        if obj is self.video and event.type() in (
+                QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
+                QEvent.Type.MouseButtonDblClick) \
                 and event.button() == Qt.MouseButton.LeftButton:
-            self._click_timer.start()
-            event.accept()
-            return True
-        if obj is self.video and event.type() == QEvent.Type.MouseButtonDblClick \
-                and event.button() == Qt.MouseButton.LeftButton:
-            self._click_timer.stop()
-            right = event.position().x() >= self.video.width() / 2
-            self.seek_by(10000 if right else -10000)
-            event.accept()
-            return True
+            etype = event.type()
+            if etype == QEvent.Type.MouseButtonPress:
+                self._ignore_video_release = False
+            elif etype == QEvent.Type.MouseButtonRelease:
+                if self._ignore_video_release:
+                    self._ignore_video_release = False
+                else:
+                    self.toggle_play()
+                    self._last_video_release = time.time()
+                    self._click_toggled_state = self.player.playbackState()
+                event.accept()
+                return True
+            else:
+                # ダブルクリックの1回目で切り替えた分を元に戻してからシーク。
+                # その間に他の操作で状態が変わっていれば元に戻さない。
+                recent = (time.time() - self._last_video_release
+                          < QApplication.doubleClickInterval() / 1000)
+                if (recent and self._click_toggled_state is not None
+                        and self._click_toggled_state
+                        == self.player.playbackState()):
+                    self.toggle_play()
+                self._last_video_release = 0.0
+                self._click_toggled_state = None
+                self._ignore_video_release = True
+                right = event.position().x() >= self.video.width() / 2
+                self.seek_by(10000 if right else -10000)
+                event.accept()
+                return True
         # シークバー上では現在位置を動かさず、ホバー位置の時刻だけを示す。
         if obj is self.seek:
             if event.type() == QEvent.Type.MouseMove:

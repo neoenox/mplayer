@@ -4,6 +4,11 @@
 形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に準拠し、
 バージョンは [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [1.31.1] - 2026-12-03
+
+### Fixed
+- 映像クリックによる再生 / 一時停止が遅れて反映される問題を修正しました
+
 ## [1.31.0] - 2026-12-03
 
 ### Added
