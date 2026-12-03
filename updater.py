@@ -273,21 +273,25 @@ def prepare(app_dir: str, current_version: str, urlopen=None) -> str | None:
     """更新があれば zip をダウンロードし、ステージング先を返す。"""
     release = fetch_latest(urlopen)
     _LAST_CHECK[0] = {"time": time.strftime("%Y-%m-%d %H:%M:%S"),
-                      "tag": release.get("tag_name") or ""}
+                      "tag": release.get("tag_name") or "", "status": ""}
     tag = release.get("tag_name") or ""
     if not is_newer(tag, current_version):
+        _LAST_CHECK[0]["status"] = "current"
         log(f"up to date (latest={tag}, current={current_version})")
         return None
     url, name = find_portable_asset(release)
     if not url:
+        _LAST_CHECK[0]["status"] = "no_asset"
         log(f"no portable asset in {tag}")
         return None
     checksum_url = find_checksum_asset(release, name)
     if not checksum_url:
+        _LAST_CHECK[0]["status"] = "no_asset"
         log(f"no SHA256 asset for {name}; aborting update")
         return None
     parent = os.path.dirname(os.path.abspath(app_dir))
     if not os.access(parent, os.W_OK):
+        _LAST_CHECK[0]["status"] = "no_write"
         log(f"skip: {parent} is not writable (silent update needs a portable folder)")
         return None
     fd, tmp_zip = tempfile.mkstemp(prefix="mplayer-update-", suffix=".zip")
@@ -312,6 +316,7 @@ def prepare(app_dir: str, current_version: str, urlopen=None) -> str | None:
         stage_update(tmp_zip, stage)
     except Exception as exc:
         shutil.rmtree(stage, ignore_errors=True)
+        _LAST_CHECK[0]["status"] = "failed"
         log(f"prepare failed: {exc}")
         return None
     finally:
@@ -320,6 +325,7 @@ def prepare(app_dir: str, current_version: str, urlopen=None) -> str | None:
                 os.remove(tmp)
             except OSError:
                 pass
+    _LAST_CHECK[0]["status"] = "staged"
     log(f"staged {tag} -> {stage}")
     return stage
 
@@ -339,10 +345,19 @@ def start_background_check(app_dir: str, current_version: str) -> None:
                     _PENDING_VERSION[0] = _LAST_TAG[0]
                 set_status("更新あり · 終了時に適用します", staged=True)
             else:
-                set_status("最新版です")
+                # 更新が無い場合も理由を明示する (何も出ない状態を避ける)。
+                reason = last_check().get("status")
+                messages = {
+                    "current": "最新版です",
+                    "no_write": "自動更新は利用できません (フォルダに書き込み権限がありません)",
+                    "no_asset": "更新パッケージが見つかりません",
+                    "failed": "更新の確認に失敗しました (詳細はログ)",
+                }
+                set_status(messages.get(reason, "更新を確認できませんでした"),
+                           staged=True)
         except Exception as exc:
             log(f"check failed: {exc}")
-            clear_status()
+            set_status("更新の確認に失敗しました (詳細はログ)", staged=True)
 
     threading.Thread(target=worker, name="mplayer-updater", daemon=True).start()
 

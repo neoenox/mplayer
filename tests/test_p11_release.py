@@ -12,6 +12,7 @@ import tempfile
 import zipfile
 import subprocess
 import time
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from helpers import check, finish, make_app, patch_message_boxes
@@ -82,7 +83,8 @@ def main():
             if updater.status().get("text") == "":
                 break
             time.sleep(0.05)
-        check("check failure is silent", updater.status().get("text") == "",
+        check("check failure is visible",
+              "確認に失敗" in updater.status().get("text", ""),
               str(updater.status()))
     finally:
         updater.fetch_latest = old_fetch
@@ -94,6 +96,18 @@ def main():
             os.environ["MPLAYER_AUTOUPDATE"] = old_auto
     major, minor, patch = updater.version_tuple(app_main.__version__)[:3]
     newer = f"v{major}.{minor}.{patch + 1}"
+    # 書き込み不可の場所では「最新版」と誤表示せず、理由を残す。
+    no_write_release = {"tag_name": newer, "assets": [
+        {"name": f"mplayer-windows-{newer}.zip", "browser_download_url": "https://x/a.zip"},
+        {"name": f"mplayer-windows-{newer}.zip.sha256", "browser_download_url": "https://x/a.sha256"},
+    ]}
+    with mock.patch.object(updater, "fetch_latest",
+                           staticmethod(lambda *a, **k: no_write_release)):
+        with mock.patch.object(updater.os, "access", staticmethod(lambda *a, **k: False)):
+            check("no-write update skipped",
+                  updater.prepare(tempfile.mkdtemp(), app_main.__version__) is None)
+    check("no-write reason recorded", updater.last_check().get("status") == "no_write",
+          str(updater.last_check()))
     check("version comparison", updater.version_tuple("v1.27.0") == (1, 27, 0)
           and updater.is_newer(newer, app_main.__version__))
     check("portable asset detection", updater.find_portable_asset({"assets": [
