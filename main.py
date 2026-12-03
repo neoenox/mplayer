@@ -186,7 +186,7 @@ def collect_video_files(path: str, recursive: bool = True,
     return out
 
 APP_NAME = "シンプル動画プレイヤー"
-__version__ = "1.30.5"
+__version__ = "1.31.0"
 
 # ダーク基調の共通スタイル。字幕ラベルは個別にスタイルを上書きする。
 APP_STYLESHEET = """
@@ -708,7 +708,9 @@ ACTION_KEYS = {
 FIRST_HINT_TEXT = "F1 でショートカット一覧を開けます。操作はメニューとボタンからもできます。"
 
 MOUSE_HELP = [
-    ("ダブルクリック", "全画面切替"),
+    ("クリック (映像上)", "再生 / 一時停止"),
+    ("ダブルクリック (映像の右半分)", "10秒進む"),
+    ("ダブルクリック (映像の左半分)", "10秒戻る"),
     ("ホイール (映像上)", f"音量を {VOLUME_STEP} ずつ上下"),
     ("ドラッグ&ドロップ", "ファイル / フォルダを開く・プレイリストに追加"),
 ]
@@ -733,12 +735,13 @@ HELP_NOTES = [
     "終了時に音量・速度・プレイリスト・字幕設定 (表示 ON/OFF 含む) を保存し、次回起動時に復元します。",
     "動画と同じフォルダに同名の .srt があれば、自動で読み込みます。",
     "音が出ないときは「再生」→「音声出力先」で出力先を切り替えてください (既定は OS の既定デバイスに追従します)。",
+    "映像をクリックすると再生 / 一時停止、右半分をダブルクリックすると10秒進み、左半分で10秒戻ります。全画面は F / F11 で切り替えます。",
 ]
 
 # HELP_NOTES のインデックスをカテゴリごとにまとめる (項目文は変更しない)。
 HELP_CATEGORIES = [
     ("ファイル", (0, 9, 11, 15)),
-    ("再生", (6, 7, 10, 12, 18)),
+    ("再生", (6, 7, 10, 12, 18, 19)),
     ("字幕", (3, 4, 5, 13, 14, 17)),
     ("表示・設定", (1, 2, 8, 16)),
 ]
@@ -1076,6 +1079,11 @@ class PlayerWindow(QMainWindow):
         # 全画面時のフェード用に、映像領域・中央ウィジェットのマウス移動も拾う。
         self.video.setMouseTracking(True)
         central.setMouseTracking(True)
+        # 映像クリックはダブルクリックと切り分けるため少し遅らせて実行する。
+        self._click_timer = QTimer(self)
+        self._click_timer.setSingleShot(True)
+        self._click_timer.setInterval(QApplication.doubleClickInterval())
+        self._click_timer.timeout.connect(self.toggle_play)
         self.video.installEventFilter(self)
         central.installEventFilter(self)
 
@@ -2758,6 +2766,9 @@ class PlayerWindow(QMainWindow):
             icon, color = "↓", "#79c0ff"
         elif "確認中" in text:
             icon, color = "…", "#dce6f7"
+        elif ("利用できません" in text or "確認できませんでした" in text
+              or "確認に失敗" in text):
+            icon, color = "!", "#ff7b72"
         else:
             icon, color = "i", "#dce6f7"
         style = (f"QLabel#update_toast_icon, QLabel#update_toast_label "
@@ -2796,7 +2807,7 @@ class PlayerWindow(QMainWindow):
 
     def check_for_updates(self) -> None:
         if not updater.enabled():
-            updater.set_status("自動更新は無効です")
+            updater.set_status("自動更新は無効です", staged=True)
             return
         app_dir = os.path.dirname(sys.executable)
         exe_name = os.path.basename(sys.executable)
@@ -3104,6 +3115,19 @@ class PlayerWindow(QMainWindow):
         # 映像領域のリサイズに合わせて空状態の案内を再配置する。
         if obj is self.video and event.type() == QEvent.Type.Resize:
             self._layout_empty_hint()
+        # 映像の左クリックで再生/一時停止。ダブルクリックは左右で ±10秒シーク。
+        if obj is self.video and event.type() == QEvent.Type.MouseButtonPress \
+                and event.button() == Qt.MouseButton.LeftButton:
+            self._click_timer.start()
+            event.accept()
+            return True
+        if obj is self.video and event.type() == QEvent.Type.MouseButtonDblClick \
+                and event.button() == Qt.MouseButton.LeftButton:
+            self._click_timer.stop()
+            right = event.position().x() >= self.video.width() / 2
+            self.seek_by(10000 if right else -10000)
+            event.accept()
+            return True
         # シークバー上では現在位置を動かさず、ホバー位置の時刻だけを示す。
         if obj is self.seek:
             if event.type() == QEvent.Type.MouseMove:
@@ -3138,7 +3162,8 @@ class PlayerWindow(QMainWindow):
         info = updater.last_check()
         latest = f"最新: {info['tag']}" if info.get("tag") else "最新: 未確認"
         checked = f"最終確認: {info['time']}" if info.get("time") else "最終確認: 未実施"
-        auto = "" if updater.enabled() else "\n自動更新: 無効 (開発/テスト環境)"
+        auto = ("\n自動更新: 有効" if updater.enabled()
+                else "\n自動更新: 無効 (開発/テスト環境)")
         QMessageBox.about(
             self, "バージョン情報",
             f"{APP_NAME}\n\n"

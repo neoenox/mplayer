@@ -60,10 +60,7 @@ def main():
 
     QTest.mouseDClick(w.video, Qt.MouseButton.LeftButton)
     QTest.qWait(400)
-    check("fullscreen via video double-click", w.isFullScreen())
-    QTest.keyClick(w, Qt.Key.Key_Escape)
-    QTest.qWait(400)
-    check("exit dblclick-fs via Esc", not w.isFullScreen())
+    check("video double-click does not toggle fullscreen", not w.isFullScreen())
 
     w.resize(1200, 800)
     QTest.qWait(400)

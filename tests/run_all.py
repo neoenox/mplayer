@@ -64,6 +64,7 @@ STAGES = [
     ("p38_atomic_json", "tests/test_p38_atomic_json.py", 60),
     ("p38_audio_device", "tests/test_p38_audio_device.py", 90),
     ("p39_ui_layout", "tests/test_p39_ui_layout.py", 90),
+    ("p40_video_click", "tests/test_p40_video_click.py", 90),
 ]
 
 
