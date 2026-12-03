@@ -9,11 +9,16 @@ TMP = os.path.join(BASE, "tmp_p40")
 os.makedirs(TMP, exist_ok=True)
 os.environ["MPLAYER_SESSION_FILE"] = os.path.join(TMP, "session.json")
 
-from helpers import check, finish, make_app, patch_message_boxes, silence, wait_until  # noqa: E402
+from helpers import (check, finish, make_app, patch_message_boxes,  # noqa: E402
+                     pump, silence, wait_until)
 
-from PySide6.QtCore import QPoint, Qt  # noqa: E402
+import time  # noqa: E402
+
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
+from PySide6.QtGui import QMouseEvent  # noqa: E402
 from PySide6.QtMultimedia import QMediaPlayer  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from main import PlayerWindow  # noqa: E402
 
@@ -32,10 +37,14 @@ def main():
           f"duration={w.player.duration()}")
 
     center = QPoint(w.video.width() // 2, w.video.height() // 2)
+    t0 = time.time()
     QTest.mouseClick(w.video, Qt.MouseButton.LeftButton, pos=center)
     check("single click pauses", wait_until(
         lambda: w.player.playbackState() == QMediaPlayer.PlaybackState.PausedState,
         3000))
+    elapsed = time.time() - t0
+    check("pause has no noticeable lag", elapsed < 0.2,
+          f"elapsed={elapsed:.3f}s")
     QTest.mouseClick(w.video, Qt.MouseButton.LeftButton, pos=center)
     check("single click resumes", wait_until(
         lambda: w.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState,
@@ -54,15 +63,32 @@ def main():
     check("still paused after dblclick",
           w.player.playbackState() == QMediaPlayer.PlaybackState.PausedState)
     check("dblclick does not toggle fullscreen", not w.isFullScreen())
-    check("no pending single click", not w._click_timer.isActive())
+    # 実 GUI のダブルクリック列 (Press, Release, DblClick, Release) でも
+    # 再生状態は変わらず、シークだけが反映される。
+    seq_before = w.player.position()
+    seq_state = w.player.playbackState()
+    for etype in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
+                  QEvent.Type.MouseButtonDblClick, QEvent.Type.MouseButtonRelease):
+        ev = QMouseEvent(etype, QPointF(right), QPointF(right),
+                         Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+                         Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(w.video, ev)
+    pump(150)
+    check("real dblclick sequence keeps state",
+          w.player.playbackState() == seq_state,
+          f"state={w.player.playbackState()}")
+    check("real dblclick sequence seeks forward",
+          w.player.position() >= seq_before + 9000,
+          f"pos={w.player.position()} before={seq_before}")
+    seq_after = w.player.position()
 
     left = QPoint(int(w.video.width() * 0.2), w.video.height() // 2)
     QTest.mouseDClick(w.video, Qt.MouseButton.LeftButton, pos=left)
     check("left dblclick seeks backward", wait_until(
-        lambda: w.player.position() <= after_right - 9000, 3000))
+        lambda: w.player.position() <= seq_after - 9000, 3000))
     after_left = w.player.position()
-    check("backward is about 10s", abs((after_left - after_right) + 10000) < 1500,
-          f"delta={after_left - after_right}")
+    check("backward is about 10s", abs((after_left - seq_after) + 10000) < 1500,
+          f"delta={after_left - seq_after}")
     check("still paused after left dblclick",
           w.player.playbackState() == QMediaPlayer.PlaybackState.PausedState)
 
